@@ -1,61 +1,41 @@
+import { json, err, validSymbol, symbolFrom, fmp } from './_utils.js';
 
-import { json, err, validSymbol, symbolFrom } from './_utils.js';
-
-export async function onRequestGet({ request }) {
+export async function onRequestGet({ request, env }) {
   const symbol = symbolFrom(new URL(request.url));
-
-  if (!validSymbol(symbol)) {
-    return err('Invalid ticker');
-  }
+  if (!validSymbol(symbol)) return err('Invalid ticker');
 
   try {
-    const url =
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=1d`;
+    const [quoteResult, profileResult] = await Promise.allSettled([
+      fmp(`quote?symbol=${encodeURIComponent(symbol)}`, env),
+      fmp(`profile?symbol=${encodeURIComponent(symbol)}`, env)
+    ]);
+    const quote = quoteResult.status === 'fulfilled' && Array.isArray(quoteResult.value)
+      ? quoteResult.value[0] : null;
+    const profile = profileResult.status === 'fulfilled' && Array.isArray(profileResult.value)
+      ? profileResult.value[0] : null;
 
-    const response = await fetch(url, {
-      headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'Mozilla/5.0'
-      }
-    });
-
-    if (!response.ok) {
-      return err(`Yahoo Chart API returned ${response.status}`, 502);
-    }
-
-    const data = await response.json();
-    const result = data.chart?.result?.[0];
-
-    if (!result) {
-      return err('No market data found for this ticker', 404);
-    }
-
-    const meta = result.meta || {};
-    const price = meta.regularMarketPrice;
-
-    if (price == null) {
-      return err('Price data unavailable', 404);
+    if (!quote && !profile) {
+      const reason = quoteResult.status === 'rejected' ? quoteResult.reason?.message :
+        profileResult.status === 'rejected' ? profileResult.reason?.message : 'No quote/profile data returned';
+      return err(`FMP quote unavailable: ${reason}`, 502);
     }
 
     return json({
-      symbol: meta.symbol || symbol,
-      name: meta.longName || meta.shortName || symbol,
-      exchange: meta.fullExchangeName || meta.exchangeName || '',
-      price,
-      currency: meta.currency || 'USD',
-      marketCap: null,
-      marketState: meta.marketState || '',
-      asOf: meta.regularMarketTime
-        ? new Date(meta.regularMarketTime * 1000).toISOString()
-        : null,
-      pe: null,
+      symbol,
+      name: profile?.companyName || quote?.name || symbol,
+      exchange: profile?.exchangeShortName || quote?.exchange || quote?.exchangeShortName || '',
+      price: quote?.price ?? profile?.price ?? null,
+      currency: profile?.currency || quote?.currency || 'USD',
+      marketCap: quote?.marketCap ?? profile?.mktCap ?? null,
+      marketState: 'FMP latest quote',
+      asOf: quote?.timestamp ? new Date(Number(quote.timestamp) * 1000).toISOString() : (quote?.time || profile?.ipoDate || null),
+      pe: quote?.pe ?? null,
       ps: null,
       pb: null,
       evEbitda: null,
-      source: 'Yahoo Finance Chart API'
+      source: 'Financial Modeling Prep quote/profile'
     });
-
   } catch (error) {
-    return err(error.message || 'Quote request failed', 502);
+    return err(`FMP quote failed: ${error.message}`, 502);
   }
 }
