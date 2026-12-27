@@ -1,2 +1,21 @@
-import {json,err} from './_utils.js';
-export async function onRequestGet({request}){const q=new URL(request.url).searchParams.get('q')?.trim();if(!q||q.length<2)return json({results:[]});try{const u='https://query1.finance.yahoo.com/v1/finance/search?q='+encodeURIComponent(q)+'&quotesCount=12&newsCount=0';const r=await fetch(u,{headers:{'User-Agent':'Mozilla/5.0'}});if(!r.ok)return err('Search provider unavailable',502);const d=await r.json();return json({results:(d.quotes||[]).filter(x=>x.symbol).map(x=>({symbol:x.symbol,shortname:x.shortname,longname:x.longname,exchange:x.exchange,quoteType:x.quoteType}))})}catch(e){return err(e.message,502)}}
+import { json, err, fmp } from './_utils.js';
+
+export async function onRequestGet({ request, env }) {
+  const query = new URL(request.url).searchParams.get('q')?.trim();
+  if (!query || query.length < 2) return json({ results: [] });
+
+  try {
+    const rows = await fmp(`search-name?query=${encodeURIComponent(query)}&limit=12`, env);
+    const results = (Array.isArray(rows) ? rows : [])
+      .filter(row => row.symbol)
+      .map(row => ({
+        symbol: row.symbol,
+        shortname: row.name || row.companyName || row.symbol,
+        longname: row.name || row.companyName || row.symbol,
+        exchange: row.exchangeShortName || row.stockExchange || row.exchange || ''
+      }));
+    return json({ results, source: 'Financial Modeling Prep' });
+  } catch (error) {
+    return err(`FMP search failed: ${error.message}`, 502);
+  }
+}
